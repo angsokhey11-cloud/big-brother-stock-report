@@ -612,7 +612,10 @@ document.addEventListener('focusin',e=>{if(e.target.matches('.batch-edit-qty'))e
 const legacy=document.querySelector('head style');
 if(legacy?.textContent.includes('.card>.tablewrap'))legacy.remove();
 const style=document.createElement('style');
-style.textContent=`body{background:#eff4fa}
+style.textContent=`#batchEditOverlay #adjustHead th:not(:nth-child(2)),
+#batchEditOverlay #batchEditRows td.num{text-align:center!important;vertical-align:middle}
+#batchEditOverlay #batchEditRows .batch-edit-qty{display:block;margin-inline:auto!important;text-align:center!important}
+body{background:#eff4fa}
 .page .tablewrap,.section .tablewrap{max-height:68dvh;overflow:auto}
 body table{border-collapse:separate;border-spacing:0}
 body table thead th,.modal .modal-head{background:#173c63!important;color:white!important}
