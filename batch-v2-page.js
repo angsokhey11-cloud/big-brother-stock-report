@@ -5,7 +5,7 @@ const SB_URL='https://sjfhlaclgmkwwofzstok.supabase.co';
 const SB_KEY='sb_publishable_w762jR65CWwlO30fKQsYOw_6L9grx8S';
 const SESSION_KEY='BB_SUPABASE_DEV_SESSION_V1';
 const MODE=String(window.BB_BATCH_PAGE_MODE||'live').toLowerCase();
-let session=null,lastRevision='',rows=[],selected='',timer=null;
+let session=null,lastRevision='',rows=[],selected='',editorSeq=0,detailSeq=0,loading=false;
 let editData=null,editRows=[];
 const $=id=>document.getElementById(id);
 const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#039;'}[c]));
@@ -21,13 +21,18 @@ function bbShowDate(value){
 function readSession(){try{return JSON.parse(localStorage.getItem(SESSION_KEY)||'null')}catch(_){return null}}
 function saveSession(s){session=s||null;try{if(!s)localStorage.removeItem(SESSION_KEY);else{if(!s.expires_at&&s.expires_in)s.expires_at=Math.floor(Date.now()/1000)+Number(s.expires_in);localStorage.setItem(SESSION_KEY,JSON.stringify(s))}}catch(_){}}
 async function parse(r){const t=await r.text();let d={};try{d=t?JSON.parse(t):{}}catch(_){d={message:t}}if(!r.ok)throw new Error(d.message||d.error_description||d.error||('Request failed '+r.status));return d}
-async function refreshSession(){const s=readSession();if(!s?.refresh_token)throw new Error('Please sign in from the BIG BROTHER Dashboard.');const r=await fetch(SB_URL+'/auth/v1/token?grant_type=refresh_token',{method:'POST',headers:{apikey:SB_KEY,'Content-Type':'application/json'},body:JSON.stringify({refresh_token:s.refresh_token}),cache:'no-store'});saveSession(await parse(r));return session}
+let refreshing;
+function refreshSession(){
+  if(!refreshing) refreshing=renewSession().finally(()=>{refreshing=null});
+  return refreshing;
+}
+async function renewSession(){const s=readSession();if(!s?.refresh_token)throw new Error('Please sign in from the BIG BROTHER Dashboard.');const r=await fetch(SB_URL+'/auth/v1/token?grant_type=refresh_token',{method:'POST',headers:{apikey:SB_KEY,'Content-Type':'application/json'},body:JSON.stringify({refresh_token:s.refresh_token}),cache:'no-store'});saveSession(await parse(r));return session}
 async function ensure(){session=readSession();if(!session?.access_token)throw new Error('Please sign in from the BIG BROTHER Dashboard.');if(session.expires_at&&Number(session.expires_at)<Math.floor(Date.now()/1000)+45)await refreshSession();return session}
 async function rpc(fn,args={}){await ensure();let r=await fetch(SB_URL+'/rest/v1/rpc/'+fn,{method:'POST',headers:{apikey:SB_KEY,Authorization:'Bearer '+session.access_token,'Content-Type':'application/json'},body:JSON.stringify(args),cache:'no-store'});if(r.status===401){await refreshSession();r=await fetch(SB_URL+'/rest/v1/rpc/'+fn,{method:'POST',headers:{apikey:SB_KEY,Authorization:'Bearer '+session.access_token,'Content-Type':'application/json'},body:JSON.stringify(args),cache:'no-store'})}return parse(r)}
 function badge(s){const x=String(s||'').toUpperCase();const c=x==='OPEN'?'open':x==='CLEARED'?'cleared':x==='CLOSED'?'closed':'muted';return `<span class="badge ${c}">${esc(x||'—')}</span>`}
-function shell(){document.body.innerHTML=`<div class="page"><div class="top"><div><h1>${MODE==='closed'?'✅ Closed Batch':'🧾 Batch Report'}</h1><div class="sub">${MODE==='closed'?'Permanent completed Batch history':'Real-time salesman Batch stock · Sent / Sold / Back / Damage / Remaining'}</div></div><div class="top-actions"><span class="secure">🔐 SUPABASE LIVE</span><button id="refresh" class="btn ghost">↻ Refresh</button></div></div><div class="kpis" id="kpis"></div><div class="card"><div class="toolbar"><input id="search" placeholder="Search Batch / salesman / location"><select id="statusFilter">${MODE==='closed'?'<option value="CLOSED">Closed</option>':'<option value="">Open + Cleared</option><option value="OPEN">Open</option><option value="CLEARED">Cleared</option>'}</select><span id="sync" class="sync">Loading…</span></div><div class="tablewrap"><table><thead><tr><th>Batch</th><th>Date</th><th>Salesman</th><th>Location</th><th class="num">Sent</th><th class="num">Sold</th><th class="num">Back</th><th class="num">Damage</th><th class="num">Remaining</th><th>Status</th></tr></thead><tbody id="body"></tbody></table></div></div></div><div class="overlay" id="overlay"><div class="modal"><div class="modal-head"><div><h2 id="detailTitle">Batch</h2><div id="detailSub" class="sub"></div></div><button class="x" id="closeModal">×</button></div><div id="detailBody"></div></div></div>`;
+function shell(){document.body.innerHTML=`<div class="page"><div class="top"><div><h1>${MODE==='closed'?'✅ Closed Batch':'🧾 Batch Report'}</h1><div class="sub">${MODE==='closed'?'Permanent completed Batch history':'Salesman batch stock · Sent / Sold / Back / Damage / Remaining'}</div></div><div class="top-actions"><span class="secure">🔐 SUPABASE LIVE</span><button id="refresh" class="btn ghost">↻ Refresh</button></div></div><div class="kpis" id="kpis"></div><div class="card"><div class="toolbar"><input id="search" placeholder="Search Batch / salesman / location"><select id="statusFilter">${MODE==='closed'?'<option value="CLOSED">Closed</option>':'<option value="">Open + Cleared</option><option value="OPEN">Open</option><option value="CLEARED">Cleared</option>'}</select><span id="sync" class="sync">Loading…</span></div><div class="tablewrap"><table><thead><tr><th>#</th><th>Batch</th><th>Date</th><th>Salesman</th><th>Location</th><th class="num">Sent</th><th class="num">Sold</th><th class="num">Back</th><th class="num">Damage</th><th class="num">Remaining</th><th>Status</th></tr></thead><tbody id="body"></tbody></table></div></div></div><div class="overlay" id="overlay"><div class="modal"><div class="modal-head"><div><h2 id="detailTitle">Batch</h2><div id="detailSub" class="sub"></div></div><button class="x" id="closeModal">×</button></div><div id="detailBody"></div></div></div>`;
 $('refresh').onclick=()=>load(true);$('search').oninput=render;$('statusFilter').onchange=render;$('closeModal').onclick=()=>$('overlay').classList.remove('show');$('overlay').onclick=e=>{if(e.target===$('overlay'))$('overlay').classList.remove('show')};}
-function render(){const q=$('search').value.trim().toLowerCase(),st=$('statusFilter').value;let list=rows.filter(x=>MODE==='closed'?String(x.status).toUpperCase()==='CLOSED':String(x.status).toUpperCase()!=='CLOSED');if(st)list=list.filter(x=>String(x.status).toUpperCase()===st);if(q)list=list.filter(x=>[x.batchId,x.salesmanName,x.locationCode,x.locationName].join(' ').toLowerCase().includes(q));$('body').innerHTML=list.length?list.map(x=>`<tr data-id="${esc(x.batchId)}"><td><strong>${esc(x.batchId)}</strong><div class="tiny">${x.invoiceCount||0} invoice(s) · ${x.lineCount||0} item(s)</div></td><td>${esc(bbShowDate(x.batchDate))}</td><td>${esc(x.salesmanName||'—')}</td><td><strong>${esc(x.locationCode)}</strong><div class="tiny">${esc(x.locationName||'')}</div></td><td class="num">${qty(x.issuedQty)}</td><td class="num">${qty(x.soldQty)}</td><td class="num">${qty(x.backSaleQty)}</td><td class="num">${qty(x.damagedQty)}</td><td class="num remain">${qty(x.remainingQty)}</td><td>${badge(x.status)}</td></tr>`).join(''):`<tr><td colspan="10" class="empty">${MODE==='closed'?'No closed batches yet.':'No live batches yet.'}</td></tr>`;document.querySelectorAll('tr[data-id]').forEach(r=>r.onclick=()=>openDetail(r.dataset.id));const live=rows.filter(x=>String(x.status).toUpperCase()==='OPEN'),cleared=rows.filter(x=>String(x.status).toUpperCase()==='CLEARED'),closed=rows.filter(x=>String(x.status).toUpperCase()==='CLOSED');$('kpis').innerHTML=MODE==='closed'?`<div class="kpi"><span>Closed Batches</span><strong>${closed.length}</strong></div><div class="kpi"><span>Total Sold</span><strong>${qty(closed.reduce((a,x)=>a+Number(x.soldQty||0),0))}</strong></div><div class="kpi"><span>Total Back</span><strong>${qty(closed.reduce((a,x)=>a+Number(x.backSaleQty||0),0))}</strong></div><div class="kpi"><span>Total Damage</span><strong>${qty(closed.reduce((a,x)=>a+Number(x.damagedQty||0),0))}</strong></div>`:`<div class="kpi"><span>Open Batches</span><strong>${live.length}</strong></div><div class="kpi"><span>Cleared / Ready Close</span><strong>${cleared.length}</strong></div><div class="kpi"><span>Live Remaining</span><strong>${qty(live.reduce((a,x)=>a+Number(x.remainingQty||0),0))}</strong></div><div class="kpi"><span>Live Sold</span><strong>${qty(live.reduce((a,x)=>a+Number(x.soldQty||0),0))}</strong></div>`;}
+function render(){const q=$('search').value.trim().toLowerCase(),st=$('statusFilter').value;let list=rows.filter(x=>MODE==='closed'?String(x.status).toUpperCase()==='CLOSED':String(x.status).toUpperCase()!=='CLOSED');if(st)list=list.filter(x=>String(x.status).toUpperCase()===st);if(q)list=list.filter(x=>[x.batchId,x.salesmanName,x.locationCode,x.locationName].join(' ').toLowerCase().includes(q));$('body').innerHTML=list.length?list.map((x,n)=>`<tr data-id="${esc(x.batchId)}"><td>${n+1}</td><td><div class="phone">${esc(x.locationName)} · ${esc(bbShowDate(x.batchDate))}<br>${esc(x.salesmanName)}</div><strong>${esc(x.batchId)}</strong><div class="tiny">${x.invoiceCount||0} invoice(s) · ${x.lineCount||0} item(s)</div></td><td>${esc(bbShowDate(x.batchDate))}</td><td>${esc(x.salesmanName||'—')}</td><td>${esc(x.locationName||'—')}</td><td class="num">${qty(x.issuedQty)}</td><td class="num">${qty(x.soldQty)}</td><td class="num">${qty(x.backSaleQty)}</td><td class="num">${qty(x.damagedQty)}</td><td class="num remain">${qty(x.remainingQty)}</td><td>${badge(x.status)}</td></tr>`).join(''):`<tr><td colspan="11" class="empty">${MODE==='closed'?'No closed batches yet.':'No live batches yet.'}</td></tr>`;document.querySelectorAll('#body .num').forEach(td=>td.classList.toggle('zero',td.textContent===qty(0)));document.querySelectorAll('#body tr[data-id]').forEach(r=>r.onclick=()=>openDetail(r.dataset.id));const live=rows.filter(x=>String(x.status).toUpperCase()==='OPEN'),cleared=rows.filter(x=>String(x.status).toUpperCase()==='CLEARED'),closed=rows.filter(x=>String(x.status).toUpperCase()==='CLOSED');$('kpis').innerHTML=MODE==='closed'?`<div class="kpi"><span>Closed Batches</span><strong>${closed.length}</strong></div><div class="kpi"><span>Total Sold</span><strong>${qty(closed.reduce((a,x)=>a+Number(x.soldQty||0),0))}</strong></div><div class="kpi"><span>Total Back</span><strong>${qty(closed.reduce((a,x)=>a+Number(x.backSaleQty||0),0))}</strong></div><div class="kpi"><span>Total Damage</span><strong>${qty(closed.reduce((a,x)=>a+Number(x.damagedQty||0),0))}</strong></div>`:`<div class="kpi"><span>Open Batches</span><strong>${live.length}</strong></div><div class="kpi"><span>Cleared / Ready Close</span><strong>${cleared.length}</strong></div><div class="kpi"><span>Live Remaining</span><strong>${qty(live.reduce((a,x)=>a+Number(x.remainingQty||0),0))}</strong></div><div class="kpi"><span>Live Sold</span><strong>${qty(live.reduce((a,x)=>a+Number(x.soldQty||0),0))}</strong></div>`;}
 
 function productRank(code){
   const order=['KIR3-2L','KIRB-2L','KIR0-830','KIR3-830','KIRP-Y135','KIRS-Y135','KIRV-Y135','FF-2L','AF-2L','VP-2L','OM-2L','GF-190','GF-1L','GFJ-1L','CH-O220','CHM-220','CHP-220','CHS-220','CHT-220'];
@@ -51,7 +56,7 @@ function ensureEditOverlay(){
     '<div class="modal batch-edit-modal">'+
       '<div class="modal-head"><div><h2 id="batchEditTitle">Edit Batch</h2><div id="batchEditSub" class="sub"></div></div><button class="x" id="batchEditClose">×</button></div>'+
       '<div class="batch-edit-body">'+
-        '<div class="batch-edit-warning">Batch Date / Salesman / Driver / Location can be corrected only before this Batch has any Invoice / Sale / Back / Damage activity. Product corrections still protect stock already used.</div>'+
+        '<details open><summary>Batch Information</summary>'+
         '<div class="batch-edit-header-grid">'+
           '<div class="batch-edit-location"><label>Salesman *</label><select id="batchEditSalesman"><option value="">Loading Salesmen…</option></select></div>'+
           '<div class="batch-edit-location"><label>Driver 1 *</label><select id="batchEditDriver"><option value="">Loading Drivers…</option></select></div>'+
@@ -62,15 +67,15 @@ function ensureEditOverlay(){
           '<div class="batch-edit-location"><label>Allowed Selling To</label><input id="batchEditSellingTo" type="date"></div>'+
         '</div>'+
         '<div id="batchEditLocationHelp" class="batch-edit-location-help batch-edit-header-help"></div>'+
-        '<div class="batch-edit-reason"><label>Correction Reason *</label><textarea id="batchEditReason" placeholder="Example: Extend trip dates from 20-Nov to 22-Nov"></textarea></div>'+
+        '</details><div class="batch-edit-reason"><label>Correction Reason *</label><textarea id="batchEditReason" placeholder="Example: Extend trip dates from 20-Nov to 22-Nov"></textarea></div>'+
         '<div id="batchEditSellingHelp" class="batch-edit-location-help" style="margin-top:9px"></div>'+
         '<div style="display:flex;align-items:center;flex-wrap:wrap;gap:10px;margin:9px 0 16px">'+
           '<button type="button" id="batchEditSaveSelling" class="btn ghost" hidden>Save Selling Date Range</button>'+
           '<span id="batchEditSellingStatus" role="status" class="batch-edit-location-help"></span>'+
         '</div>'+
-        '<div class="batch-edit-warning">Enter <b>adjustment quantities only</b> (not total stock). <b>IN</b> moves purchased or zero-cost stock from Warehouse to this Batch. <b>OUT</b> returns unused stock from this Batch to Warehouse. Existing sales and used stock are protected. Use <b>Add New Product</b> only for an item not yet in this Batch.</div>'+'<div class="batch-edit-toolbar"><select id="batchEditAddProduct"><option value="">Add New Product…</option></select><button type="button" id="batchEditAddBtn" class="btn ghost">＋ Add New Product</button></div>'+
-        '<div id="batchEditMobileList" class="batch-edit-mobile-list"></div>'+
-        '<div class="tablewrap batch-edit-tablewrap"><table class="batch-edit-table"><thead><tr><th rowspan="2" class="batch-edit-index">#</th><th rowspan="2">Product</th><th colspan="2" class="batch-edit-in">Adjustment IN</th><th colspan="2" class="batch-edit-out">Adjustment OUT</th><th rowspan="2" class="num">Already Used</th><th rowspan="2"></th></tr><tr><th class="batch-edit-in">Zero-Cost</th><th class="batch-edit-in">Purchased</th><th class="batch-edit-out">Zero-Cost</th><th class="batch-edit-out">Purchased</th></tr></thead><tbody id="batchEditRows"></tbody></table></div>'+
+        '<div class="batch-edit-warning">Enter adjustments only. <b>IN</b> from warehouse · <b>OUT</b> to warehouse. Used stock is protected.</div>'+'<div class="batch-edit-toolbar"><select id="batchEditAddProduct"><option value="">Add New Product…</option></select><button type="button" id="batchEditAddBtn" class="btn ghost">＋ Add</button></div>'+
+
+        '<div class="tablewrap batch-edit-tablewrap"><table class="batch-edit-table"><thead id="adjustHead"></thead><tbody id="batchEditRows"></tbody></table></div>'+
         '<div id="batchEditStatus" class="batch-edit-status"></div>'+
       '</div>'+
       '<div class="batch-edit-actions"><button type="button" id="batchEditCancel" class="btn ghost">Cancel</button><button type="button" id="batchEditSave" class="btn primary">Save Changes</button></div>'+
@@ -111,10 +116,11 @@ function ensureEditOverlay(){
     });
   }
   bindEditHost($('batchEditRows'));
-  bindEditHost($('batchEditMobileList'));
+
   return overlay;
 }
 function closeBatchEditor(){
+  ++editorSeq;
   const overlay=$('batchEditOverlay');
   if(overlay)overlay.classList.remove('show');
 }
@@ -138,7 +144,10 @@ function recalculateBatchEditRow(row){
 function batchEditPreview(row){
   const purchased=Number(row.availablePurchasedQty||0);
   const zero=Number(row.availableZeroCostQty||0);
-  let message='Available Now: Total '+qty(purchased+zero)+
+  const used=Number(row.consumedQty||0);
+  if(!zero&&!row.inZero&&!row.outZero) return 'Available '+qty(purchased)+(used?' · Used '+qty(used):'')+
+    (row.inPurchased||row.outPurchased?' → '+qty(row.afterAvailablePurchasedQty):'');
+  let message=(used?'Used '+qty(used)+' · ':'')+'Available Now: Total '+qty(purchased+zero)+
     ' · Purchased '+qty(purchased)+' · Zero-Cost '+qty(zero);
   const hasAdjustment=['inPurchased','outPurchased','inZero','outZero']
     .some(field=>Number(row[field]||0)>0);
@@ -158,45 +167,31 @@ function adjustmentInput(row,field,name,kind){
     ' value="'+(n>0?String(n):'')+'">';
 }
 function renderBatchEditor(){
-  const body=$('batchEditRows'),mobile=$('batchEditMobileList');
-  if(!body||!mobile||!editData)return;
+  const body=$('batchEditRows');
+  if(!body||!editData)return;
   editRows.sort((a,b)=>{
     const ar=productRank(a.productCode),br=productRank(b.productCode);
     return ar-br||String(a.productName||a.productCode).localeCompare(String(b.productName||b.productCode));
   });
+  const hasIn=r=>Number(rowProduct(r.productCode)?.warehouseZeroCostQty)>0;
+  const hasOut=r=>r.availableZeroCostQty>0;
+  const zin=editRows.some(hasIn),zout=editRows.some(hasOut);
+  $('adjustHead').innerHTML='<tr><th>#</th><th>Product</th>'+
+    (zin?'<th>IN<br>Zero-cost</th>':'')+'<th>IN<br>Purchased</th>'+
+    (zout?'<th>OUT<br>Zero-cost</th>':'')+'<th>OUT<br>Purchased</th><th class="used">Used</th><th aria-label="Remove"></th></tr>';
   body.innerHTML=editRows.length?editRows.map((row,i)=>{
     return '<tr>'+
       '<td class="batch-edit-index">'+(i+1)+'</td>'+
       '<td class="batch-edit-product"><strong>'+esc(row.productName||row.productCode)+'</strong>'+
         '<div class="tiny batch-edit-preview" data-edit-preview="'+esc(row.productCode)+'">'+batchEditPreview(row)+'</div></td>'+
-      '<td class="num batch-edit-in">'+adjustmentInput(row,'inZero','Adjustment IN Zero-Cost','in')+'</td>'+
+      (zin?(hasIn(row)?'<td class="num batch-edit-in">'+adjustmentInput(row,'inZero','Adjustment IN Zero-Cost','in')+'</td>':'<td>—</td>'):'')+
       '<td class="num batch-edit-in">'+adjustmentInput(row,'inPurchased','Adjustment IN Purchased','in')+'</td>'+
-      '<td class="num batch-edit-out">'+adjustmentInput(row,'outZero','Adjustment OUT Zero-Cost','out')+'</td>'+
+      (zout?(hasOut(row)?'<td class="num batch-edit-out">'+adjustmentInput(row,'outZero','Adjustment OUT Zero-Cost','out')+'</td>':'<td>—</td>'):'')+
       '<td class="num batch-edit-out">'+adjustmentInput(row,'outPurchased','Adjustment OUT Purchased','out')+'</td>'+
-      '<td class="num">'+qty(row.consumedQty)+'</td>'+
+      '<td class="num used">'+qty(row.consumedQty)+'</td>'+
       '<td><button type="button" class="batch-edit-remove" data-edit-remove="'+esc(row.productCode)+'" '+(row.canRemove?'':'disabled')+' title="Remove unused product from Batch">×</button></td>'+
     '</tr>';
   }).join(''):'<tr><td colspan="8" class="empty">Add at least one Product.</td></tr>';
-
-  mobile.innerHTML=editRows.length?editRows.map((row,i)=>{
-    return '<div class="batch-edit-mobile-row">'+
-      '<div class="batch-edit-mobile-head">'+
-       '<span class="batch-edit-mobile-index">'+(i+1)+'</span>'+
-       '<strong>'+esc(row.productName||row.productCode)+'</strong>'+
-       '<button type="button" class="batch-edit-remove" data-edit-remove="'+esc(row.productCode)+'" '+(row.canRemove?'':'disabled')+'>×</button></div>'+
-      '<div class="batch-edit-mobile-helper batch-edit-preview" data-edit-preview="'+esc(row.productCode)+'">'+batchEditPreview(row)+'</div>'+
-      '<div class="batch-edit-mobile-fields">'+
-        '<div class="batch-edit-adjust-group batch-edit-adjust-in"><div class="batch-edit-adjust-group-title">Adjustment IN</div>'+
-          '<label><span>Zero-Cost</span>'+adjustmentInput(row,'inZero','Adjustment IN Zero-Cost','in')+'</label>'+
-          '<label><span>Purchased</span>'+adjustmentInput(row,'inPurchased','Adjustment IN Purchased','in')+'</label>'+
-        '</div>'+
-        '<div class="batch-edit-adjust-group batch-edit-adjust-out"><div class="batch-edit-adjust-group-title">Adjustment OUT</div>'+
-          '<label><span>Zero-Cost</span>'+adjustmentInput(row,'outZero','Adjustment OUT Zero-Cost','out')+'</label>'+
-          '<label><span>Purchased</span>'+adjustmentInput(row,'outPurchased','Adjustment OUT Purchased','out')+'</label>'+
-        '</div>'+
-      '</div>'+
-    '</div>';
-  }).join(''):'<div class="batch-edit-mobile-empty">Add at least one Product.</div>';
 
   const existing=new Set(editRows.map(x=>x.productCode));
   const choices=sortProducts(editData.products).filter(x=>
@@ -232,6 +227,12 @@ function batchEditItemsChanged(items){
 }
 async function openBatchEditor(id){
   const overlay=ensureEditOverlay();
+  if(overlay.classList.contains('show')) return;
+  const ticket=++editorSeq;
+  overlay.classList.add('waiting');
+  $('batchEditTitle').textContent='Edit '+id;
+  $('batchEditSub').textContent='';
+  overlay.querySelector('.modal').scrollTop=0;
   $('batchEditStatus').textContent='Loading Batch…';
   $('batchEditStatus').className='batch-edit-status';
   $('batchEditSave').disabled=true;
@@ -242,6 +243,7 @@ async function openBatchEditor(id){
       rpc('bb_stock_batch_edit_header_options',{p_batch_id:id}),
       rpc('bb_is_admin').catch(()=>false)
     ]);
+    if(ticket!==editorSeq)return;
     const data=results[0],headerData=results[1]||{};
     const isAdmin=results[2]===true;
     editData=data;
@@ -263,7 +265,7 @@ async function openBatchEditor(id){
       consumedQty:Number(x.consumedQty||0),canRemove:x.canRemove===true
     }));
     $('batchEditTitle').textContent='Edit '+(data.batch&&data.batch.batchId||id);
-    $('batchEditSub').textContent=[bbShowDate(data.batch&&data.batch.batchDate),data.batch&&data.batch.salesmanName,data.batch&&(data.batch.locationName||data.batch.locationCode),data.batch&&data.batch.status].filter(Boolean).join(' · ');
+    $('batchEditSub').textContent=[bbShowDate(data.batch&&data.batch.batchDate),data.batch&&data.batch.salesmanName,data.batch&&(data.batch.locationName||''),data.batch&&data.batch.status].filter(Boolean).join(' · ');
     const canHeader=headerData.canEditHeader===true;
     const locationSelect=$('batchEditLocation');
     const salesmanSelect=$('batchEditSalesman');
@@ -272,7 +274,7 @@ async function openBatchEditor(id){
     const locations=Array.isArray(headerData.locations)?headerData.locations:[];
     const salesmen=Array.isArray(headerData.salesmen)?headerData.salesmen:[];
     const drivers=Array.isArray(headerData.drivers)?headerData.drivers:[];
-    locationSelect.innerHTML=locations.map(x=>'<option value="'+esc(x.locationCode)+'">'+esc(x.locationCode)+' — '+esc(x.locationName||x.locationCode)+'</option>').join('');
+    locationSelect.innerHTML=locations.map(x=>'<option value="'+esc(x.locationCode)+'">'+esc(x.locationName||'—')+'</option>').join('');
     salesmanSelect.innerHTML=salesmen.map(x=>'<option value="'+esc(x.staffId)+'">'+esc(x.staffName)+'</option>').join('');
     driverSelect.innerHTML=drivers.map(x=>'<option value="'+esc(x.staffId)+'">'+esc(x.staffName)+'</option>').join('');
     driver2Select.innerHTML='<option value="">No Driver 2</option>'+drivers.map(x=>'<option value="'+esc(x.staffId)+'">'+esc(x.staffName)+'</option>').join('');
@@ -323,7 +325,11 @@ async function openBatchEditor(id){
     $('batchEditStatus').textContent='';
     $('batchEditSave').disabled=false;
     renderBatchEditor();
+    overlay.classList.remove('waiting');
+    overlay.querySelector('.batch-edit-tablewrap').scrollTo(0,0);
+    overlay.querySelector('details').open=!matchMedia('(max-width:760px)').matches;
   }catch(e){
+    if(ticket!==editorSeq)return;
     $('batchEditStatus').textContent=e.message||String(e);
     $('batchEditStatus').className='batch-edit-status error';
   }
@@ -561,21 +567,30 @@ async function saveBatchEdit(){
     btn.disabled=false;btn.textContent='Save Changes';
   }
 }
+function basket(items,lines){
+  const names=new Map((lines||[]).map(x=>[x.productCode,x.productName]));
+  const totals=new Map();
+  for(const x of items||[]) totals.set(x.productCode,(totals.get(x.productCode)||0)+Number(x.qty));
+  return sortProducts([...totals].map(([productCode,count])=>({productCode,count,productName:names.get(productCode)||productCode})))
+    .map((p,n)=>(!n?'':n%5?', ':'<br>')+'<span>'+esc(p.productName)+' <b>['+qty(p.count)+']</b></span>').join('')||'—';
+}
 async function openDetail(id){
+  const ticket=++detailSeq;
   selected=id;
   try{
     const d=await rpc('bb_stock_batch_report',{p_batch_id:id,p_include_closed:true}),b=d.batch||{};
+    if(ticket!==detailSeq)return;
     $('detailTitle').textContent=b.batchId||id;
-    $('detailSub').textContent=[bbShowDate(b.batchDate),b.salesmanName,b.locationCode,b.locationName].filter(Boolean).join(' · ');
+    $('detailSub').textContent=[bbShowDate(b.batchDate),b.salesmanName,b.locationName].filter(Boolean).join(' · ');
     const canEdit=MODE!=='closed'&&b.canClose===true&&String(b.status||'').toUpperCase()!=='CLOSED';
     const canFinalize=b.closeEligible&&b.canClose&&MODE!=='closed';
     $('detailBody').innerHTML=
       '<div class="detail-kpis"><div><span>Sent</span><strong>'+qty(b.issuedQty)+'</strong></div><div><span>Sold</span><strong>'+qty(b.soldQty)+'</strong></div><div><span>Back</span><strong>'+qty(b.backSaleQty)+'</strong></div><div><span>Damage</span><strong>'+qty(b.damagedQty)+'</strong></div><div><span>Remaining</span><strong>'+qty(b.remainingQty)+'</strong></div><div><span>Status</span><strong>'+badge(b.status)+'</strong></div></div>'+
-      '<div class="section"><h3>Batch Items</h3><div class="tablewrap"><table><thead><tr><th>Product</th><th class="num">Sent</th><th class="num">Sold</th><th class="num">Back</th><th class="num">Damage</th><th class="num">Other</th><th class="num">Remaining</th><th>Status</th></tr></thead><tbody>'+
-      sortProducts(b.lines).map(x=>'<tr><td><strong>'+esc(x.productName)+'</strong><div class="tiny">'+esc(x.productCode)+' · '+esc(x.unit)+'</div></td><td class="num">'+qty(x.issuedQty)+'</td><td class="num">'+qty(x.soldQty)+'</td><td class="num">'+qty(x.backSaleQty)+'</td><td class="num">'+qty(x.damagedQty)+'</td><td class="num">'+qty(x.otherOutQty)+'</td><td class="num remain">'+qty(x.remainingQty)+'</td><td>'+badge(x.itemStatus)+'</td></tr>').join('')+
+      '<div class="section"><h3>Batch Items</h3><div class="tablewrap"><table><thead><tr><th>#</th><th>Product</th><th class="num">Sent</th><th class="num">Sold</th><th class="num">Back</th><th class="num">Damage</th><th class="num">Other</th><th class="num">Remaining</th><th>Status</th></tr></thead><tbody>'+
+      sortProducts(b.lines).map((x,n)=>'<tr><td>'+(n+1)+'</td><td><strong>'+esc(x.productName)+'</strong><div class="tiny">'+esc(x.productCode)+' · '+esc(x.unit)+'</div></td><td class="num">'+qty(x.issuedQty)+'</td><td class="num">'+qty(x.soldQty)+'</td><td class="num">'+qty(x.backSaleQty)+'</td><td class="num">'+qty(x.damagedQty)+'</td><td class="num">'+qty(x.otherOutQty)+'</td><td class="num remain">'+qty(x.remainingQty)+'</td><td>'+badge(x.itemStatus)+'</td></tr>').join('')+
       '</tbody></table></div></div>'+
-      '<div class="section"><h3>Related Invoices</h3><div class="tablewrap"><table><thead><tr><th>Invoice</th><th>Date</th><th>Customer</th><th class="num">Qty</th><th class="num">Grand Total</th></tr></thead><tbody>'+
-      ((b.invoices||[]).map(i=>'<tr><td><strong>'+esc(i.invoiceNo)+'</strong></td><td>'+esc(bbShowDate(i.invoiceDate))+'</td><td>'+esc(i.customer||'—')+'</td><td class="num">'+qty(i.qty)+'</td><td class="num">'+esc(i.currency||'USD')+' '+Number(i.grandTotal||0).toLocaleString(undefined,{minimumFractionDigits:2,maximumFractionDigits:2})+'</td></tr>').join('')||'<tr><td colspan="5" class="empty">No invoices yet.</td></tr>')+
+      '<div class="section"><h3>Related Invoices</h3><div class="tablewrap"><table><thead><tr><th>#</th><th>Invoice</th><th>Date</th><th>Customer</th><th class="basket">Purchased Products</th><th class="num">Grand Total</th></tr></thead><tbody>'+
+      ((b.invoices||[]).map((i,n)=>'<tr><td>'+(n+1)+'</td><td><strong>'+esc(i.invoiceNo)+'</strong></td><td>'+esc(bbShowDate(i.invoiceDate))+'</td><td>'+esc(i.customer||'—')+'</td><td class="basket">'+basket(i.products,b.lines)+'</td><td class="num">'+esc(i.currency||'USD')+' '+Number(i.grandTotal||0).toLocaleString(undefined,{minimumFractionDigits:2,maximumFractionDigits:2})+'</td></tr>').join('')||'<tr><td colspan="6" class="empty">No invoices yet.</td></tr>')+
       '</tbody></table></div></div>'+
       (b.status==='Closed'?'<div class="closed-note">Closed '+esc(bbShowDate(b.closedAt))+' · '+esc(b.closedByName||'')+'</div>':'')+
       (canEdit||canFinalize?'<div class="finalize batch-detail-actions">'+(canEdit?'<button id="editBatchBtn" class="btn ghost">✏ Edit Batch</button>':'')+(canFinalize?'<button id="finalizeBtn" class="btn primary">✅ Finalize & Move to Closed Batch</button>':'')+'</div>':'');
@@ -586,8 +601,103 @@ async function openDetail(id){
 }
 
 async function closeBatch(id){if(!confirm('Finalize '+id+'? It will move to Closed Batch history.'))return;const btn=$('finalizeBtn');if(btn){btn.disabled=true;btn.textContent='Closing…'}try{await rpc('bb_stock_close_batch',{p_payload:{batchId:id,requestId:'WEB-CLOSE-'+id+'-'+Date.now()}});$('overlay').classList.remove('show');await load(true)}catch(e){alert(e.message||e);if(btn){btn.disabled=false;btn.textContent='✅ Finalize & Move to Closed Batch'}}}
-async function load(force=false){try{$('sync').textContent='Refreshing…';const d=await rpc('bb_stock_batch_report',{p_batch_id:null,p_include_closed:MODE==='closed'});lastRevision=String(d.revision||'');rows=Array.isArray(d.batches)?d.batches:[];render();$('sync').textContent='Live · '+new Date().toLocaleTimeString()}catch(e){$('body').innerHTML=`<tr><td colspan="10" class="empty error">${esc(e.message||e)}</td></tr>`;$('sync').textContent='Disconnected'}}
-async function poll(){try{const r=await rpc('bb_stock_revision');const v=String(r?.revision??(r||''));if(v&&v!==lastRevision)await load(false)}catch(_){}}
-async function start(){shell();try{await ensure();await load(true);timer=setInterval(poll,5000)}catch(e){$('body').innerHTML=`<tr><td colspan="10" class="empty error">${esc(e.message||e)}</td></tr>`;$('sync').textContent='Sign in required'}}
+async function load(force=false){if(loading)return;loading=true;try{$('sync').textContent='Refreshing…';const d=await rpc('bb_stock_batch_report',{p_batch_id:null,p_include_closed:MODE==='closed'});lastRevision=String(d.revision||'');rows=Array.isArray(d.batches)?d.batches:[];render();$('sync').textContent='Updated · '+new Date().toLocaleTimeString()}catch(e){$('body').innerHTML=`<tr><td colspan="11" class="empty error">${esc(e.message||e)}</td></tr>`;$('sync').textContent='Disconnected'}finally{loading=false}}
+async function start(){shell();try{await ensure();await load(true);}catch(e){$('body').innerHTML=`<tr><td colspan="11" class="empty error">${esc(e.message||e)}</td></tr>`;$('sync').textContent='Sign in required'}}
+document.addEventListener('keydown',e=>{
+  if(e.key!=='Escape')return;
+  if($('batchEditOverlay')?.classList.contains('show'))closeBatchEditor();
+  else $('overlay').classList.remove('show');
+});
+document.addEventListener('focusin',e=>{if(e.target.matches('.batch-edit-qty'))e.target.select()});
+const legacy=document.querySelector('head style');
+if(legacy?.textContent.includes('.card>.tablewrap'))legacy.remove();
+const style=document.createElement('style');
+style.textContent=`body{background:#eff4fa}
+.page .tablewrap,.section .tablewrap{max-height:68dvh;overflow:auto}
+body table{border-collapse:separate;border-spacing:0}
+body table thead th,.modal .modal-head{background:#173c63!important;color:white!important}
+.modal .modal-head :is(h2,.sub){color:white}
+.modal .modal-head{position:sticky;top:0;z-index:6;padding:10px 14px}
+body table thead th{position:sticky;top:0;z-index:3;font-size:12px}
+body tbody tr{--row:white}
+body tbody tr:nth-child(even){--row:#edf4fb}
+body tbody tr:hover{--row:#d9eafb}
+body table tbody tr td{background:var(--row);font-size:13px}
+#body tr[data-id]{cursor:pointer}
+#body td:nth-child(7){color:#14704c}
+#body td:nth-child(8){color:#215fa3}
+#body td:nth-child(9){color:#b33232}
+#body td:nth-child(10){color:#965200}
+#body .zero{color:#768599!important}
+#kpis>div:nth-child(1),.detail-kpis>div:first-child{background:#dfecff}
+#kpis>div:nth-child(2),.detail-kpis>div:nth-child(2){background:#dcf7e8}
+#kpis>div:nth-child(3),.detail-kpis>div:nth-child(5){background:#fff0d2}
+#kpis>div:nth-child(4){background:#d8f4f2}
+.detail-kpis>div:nth-child(4){background:#ffe2df}
+body .overlay{padding:1.5vw;align-items:center}
+body .overlay .modal{width:96vw;max-height:95dvh;overflow:auto}
+.basket{width:52%;white-space:normal;text-transform:none}
+.basket span{display:inline-block;max-width:100%}
+.basket b,summary{color:#18588f}
+.phone{display:none}
+#batchEditOverlay.waiting .batch-edit-body>:not(#batchEditStatus),#batchEditOverlay.waiting .batch-edit-actions{display:none}
+#batchEditOverlay .batch-edit-header-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px}
+#batchEditOverlay .batch-edit-location{min-width:0;background:transparent;border:0;padding:0!important;margin:0!important}
+#batchEditOverlay :is(label,.batch-edit-location-help,.batch-edit-warning){font-size:11px!important}
+#batchEditOverlay :is(select,input[type=date],textarea){box-sizing:border-box;width:100%;min-width:0;min-height:36px!important;height:36px;font:13px Arial,sans-serif!important;border:1px solid #bdcede;border-radius:6px;padding:5px!important}
+#batchEditOverlay summary{font-weight:bold;cursor:pointer;padding:8px 0}
+#batchEditOverlay .batch-edit-tablewrap{display:block!important;overflow:auto;max-height:57dvh}
+#batchEditOverlay .batch-edit-actions{position:sticky;bottom:0;background:white;z-index:4}
+#batchEditOverlay .batch-edit-adjust-in{background:#e4f7ee}
+#batchEditOverlay .batch-edit-adjust-out{background:#fff1df}
+@media(max-width:760px){
+body .page{padding:7px}
+.top{display:flex;align-items:center;gap:4px;margin-bottom:6px}
+.top .sub,.secure,.used{display:none}
+.top h1{font-size:18px}
+.top-actions{margin:0}
+#kpis{grid-template-columns:1fr 1fr;gap:5px;margin-bottom:6px}
+#kpis .kpi{padding:6px 9px}
+#kpis strong{font-size:17px}
+.toolbar{grid-template-columns:minmax(0,1fr) 118px;padding:6px;gap:4px}
+.toolbar>*{min-width:0;width:100%}
+.toolbar .sync{grid-column:1/-1}
+.page table{min-width:0;width:max-content}
+.page tr[data-id] td:nth-child(n+3):nth-child(-n+5),.page th:nth-child(n+3):nth-child(-n+5),.page tbody .tiny{display:none}
+.page tr[data-id] td:nth-child(2),.page th:nth-child(2){position:sticky;left:0;min-width:140px;max-width:46vw;box-shadow:2px 0 3px #173c6314}
+.page th:nth-child(2){z-index:5}
+.page tr[data-id] td:nth-child(2){z-index:2;display:table-cell}
+.phone{display:block;font-size:11px;line-height:1.45;color:#48617a}
+.page tr[data-id] td:nth-child(2) strong{display:block}
+body .overlay{padding:3px}
+body .overlay .modal{width:100%;max-height:98dvh!important}
+body table :is(th,td),body table tbody tr td{padding:7px 5px;font-size:12px}
+#batchEditOverlay .batch-edit-header-grid{grid-template-columns:repeat(2,minmax(0,1fr))}
+#batchEditOverlay .batch-edit-table{min-width:100%;width:100%}
+#batchEditOverlay .batch-edit-table :is(td,th){padding:6px 2px;font-size:11px;white-space:normal;width:auto}
+#batchEditOverlay .batch-edit-table .batch-edit-product{min-width:105px;overflow-wrap:anywhere}
+#batchEditOverlay .batch-edit-table .batch-edit-qty{min-width:52px;width:100%;max-width:72px;font-size:16px;min-height:40px}
+#batchEditOverlay .batch-edit-preview{font-size:10px;white-space:normal}
+#batchEditOverlay .batch-edit-toolbar{grid-template-columns:minmax(0,1fr) auto}
+#batchEditOverlay .batch-edit-actions{padding:6px 8px calc(6px + env(safe-area-inset-bottom))}
+}
+#batchEditOverlay .batch-edit-location-help:empty,#batchEditOverlay #batchEditSellingHelp+div:has(button[hidden]):has(span:empty){display:none}
+#batchEditOverlay .batch-edit-body{padding:7px 10px}
+#batchEditOverlay .batch-edit-header-help,#batchEditOverlay .batch-edit-warning{padding:5px;margin:5px 0}
+#batchEditOverlay .batch-edit-reason{margin:5px 0}
+#batchEditOverlay .batch-edit-location label{margin-bottom:2px}
+#batchEditOverlay .batch-edit-toolbar{margin-top:4px}
+#batchEditOverlay .batch-edit-tablewrap{margin-top:5px}
+@media(max-width:760px){
+#batchEditOverlay .batch-edit-table :is(th,td){font-size:10px}
+#batchEditOverlay .batch-edit-table .batch-edit-product{min-width:92px}
+#batchEditOverlay .batch-edit-table .batch-edit-qty{min-width:46px}
+#batchEditOverlay .batch-edit-actions .btn{min-width:0;flex:1}
+#batchEditOverlay .batch-edit-table .batch-edit-product strong{font-size:12px}
+#batchEditOverlay .batch-edit-table .batch-edit-product{position:sticky;left:0;z-index:1}
+#batchEditOverlay .batch-edit-table th:nth-child(2){left:0;z-index:4}
+}
+`;
+document.head.append(style);
 start();
 })();
