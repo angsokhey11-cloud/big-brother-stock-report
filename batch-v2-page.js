@@ -34,11 +34,7 @@ function shell(){document.body.innerHTML=`<div class="page"><div class="top"><di
 $('refresh').onclick=()=>load(true);$('search').oninput=render;$('statusFilter').onchange=render;$('closeModal').onclick=()=>$('overlay').classList.remove('show');$('overlay').onclick=e=>{if(e.target===$('overlay'))$('overlay').classList.remove('show')};}
 function render(){const q=$('search').value.trim().toLowerCase(),st=$('statusFilter').value;let list=rows.filter(x=>MODE==='closed'?String(x.status).toUpperCase()==='CLOSED':String(x.status).toUpperCase()!=='CLOSED');if(st)list=list.filter(x=>String(x.status).toUpperCase()===st);if(q)list=list.filter(x=>[x.batchId,x.salesmanName,x.locationCode,x.locationName].join(' ').toLowerCase().includes(q));$('body').innerHTML=list.length?list.map((x,n)=>`<tr data-id="${esc(x.batchId)}"><td>${n+1}</td><td><div class="phone">${esc(x.locationName)} · ${esc(bbShowDate(x.batchDate))}<br>${esc(x.salesmanName)}</div><strong>${esc(x.batchId)}</strong><div class="tiny">${x.invoiceCount||0} invoice(s) · ${x.lineCount||0} item(s)</div></td><td>${esc(bbShowDate(x.batchDate))}</td><td>${esc(x.salesmanName||'—')}</td><td>${esc(x.locationName||'—')}</td><td class="num">${qty(x.issuedQty)}</td><td class="num">${qty(x.soldQty)}</td><td class="num">${qty(x.backSaleQty)}</td><td class="num">${qty(x.damagedQty)}</td><td class="num remain">${qty(x.remainingQty)}</td><td>${badge(x.status)}</td></tr>`).join(''):`<tr><td colspan="11" class="empty">${MODE==='closed'?'No closed batches yet.':'No live batches yet.'}</td></tr>`;document.querySelectorAll('#body .num').forEach(td=>td.classList.toggle('zero',td.textContent===qty(0)));document.querySelectorAll('#body tr[data-id]').forEach(r=>r.onclick=()=>openDetail(r.dataset.id));const live=rows.filter(x=>String(x.status).toUpperCase()==='OPEN'),cleared=rows.filter(x=>String(x.status).toUpperCase()==='CLEARED'),closed=rows.filter(x=>String(x.status).toUpperCase()==='CLOSED');$('kpis').innerHTML=MODE==='closed'?`<div class="kpi"><span>Closed Batches</span><strong>${closed.length}</strong></div><div class="kpi"><span>Total Sold</span><strong>${qty(closed.reduce((a,x)=>a+Number(x.soldQty||0),0))}</strong></div><div class="kpi"><span>Total Back</span><strong>${qty(closed.reduce((a,x)=>a+Number(x.backSaleQty||0),0))}</strong></div><div class="kpi"><span>Total Damage</span><strong>${qty(closed.reduce((a,x)=>a+Number(x.damagedQty||0),0))}</strong></div>`:`<div class="kpi"><span>Open Batches</span><strong>${live.length}</strong></div><div class="kpi"><span>Cleared / Ready Close</span><strong>${cleared.length}</strong></div><div class="kpi"><span>Live Remaining</span><strong>${qty(live.reduce((a,x)=>a+Number(x.remainingQty||0),0))}</strong></div><div class="kpi"><span>Live Sold</span><strong>${qty(live.reduce((a,x)=>a+Number(x.soldQty||0),0))}</strong></div>`;}
 
-function productRank(code){
-  const order=['KIR3-2L','KIRB-2L','KIR0-830','KIR3-830','KIRP-Y135','KIRS-Y135','KIRV-Y135','FF-2L','AF-2L','VP-2L','OM-2L','GF-190','GF-1L','GFJ-1L','CH-O220','CHM-220','CHP-220','CHS-220','CHT-220'];
-  const i=order.indexOf(String(code||'').trim().toUpperCase());
-  return i<0?9999:i;
-}
+function productRank(code){return window.BBProductOrder?.rank(code)??999999;}
 function sortProducts(list){
   return (Array.isArray(list)?list:[]).slice().sort((a,b)=>{
     const ar=productRank(a.productCode),br=productRank(b.productCode);
@@ -218,7 +214,7 @@ function normalizedBatchEditItems(rows){
     productCode:String(row.productCode||'').trim(),
     purchasedQty:Math.max(0,Number(row.purchasedQty!=null?row.purchasedQty:row.purchasedIssuedQty||0)),
     zeroCostQty:Math.max(0,Number(row.zeroCostQty!=null?row.zeroCostQty:row.zeroCostIssuedQty||0))
-  })).filter(row=>row.productCode&&row.purchasedQty+row.zeroCostQty>0.000001).sort((a,b)=>a.productCode.localeCompare(b.productCode));
+  })).filter(row=>row.productCode&&row.purchasedQty+row.zeroCostQty>0.000001).sort((a,b)=>productRank(a.productCode)-productRank(b.productCode)||a.productCode.localeCompare(b.productCode));
 }
 function batchEditItemsChanged(items){
   const before=normalizedBatchEditItems(editData&&editData.items||[]);
@@ -575,6 +571,7 @@ function basket(items,lines){
     .map((p,n)=>(!n?'':n%5?', ':'<br>')+'<span>'+esc(p.productName)+' <b>['+qty(p.count)+']</b></span>').join('')||'—';
 }
 async function openDetail(id){
+ await import('../big-brother-products-editor/company-product-order.js?v=20261221-order1').then(()=>window.BBProductOrder.ready()).catch(()=>null);
   const ticket=++detailSeq;
   selected=id;
   try{
@@ -602,7 +599,7 @@ async function openDetail(id){
 
 async function closeBatch(id){if(!confirm('Finalize '+id+'? It will move to Closed Batch history.'))return;const btn=$('finalizeBtn');if(btn){btn.disabled=true;btn.textContent='Closing…'}try{await rpc('bb_stock_close_batch',{p_payload:{batchId:id,requestId:'WEB-CLOSE-'+id+'-'+Date.now()}});$('overlay').classList.remove('show');await load(true)}catch(e){alert(e.message||e);if(btn){btn.disabled=false;btn.textContent='✅ Finalize & Move to Closed Batch'}}}
 async function load(force=false){if(loading)return;loading=true;try{$('sync').textContent='Refreshing…';const d=await rpc('bb_stock_batch_report',{p_batch_id:null,p_include_closed:MODE==='closed'});lastRevision=String(d.revision||'');rows=Array.isArray(d.batches)?d.batches:[];render();$('sync').textContent='Updated · '+new Date().toLocaleTimeString()}catch(e){$('body').innerHTML=`<tr><td colspan="11" class="empty error">${esc(e.message||e)}</td></tr>`;$('sync').textContent='Disconnected'}finally{loading=false}}
-async function start(){shell();try{await ensure();await load(true);}catch(e){$('body').innerHTML=`<tr><td colspan="11" class="empty error">${esc(e.message||e)}</td></tr>`;$('sync').textContent='Sign in required'}}
+async function start(){shell();try{await ensure();await import('../big-brother-products-editor/company-product-order.js?v=20261221-order1').then(()=>window.BBProductOrder.ready()).catch(()=>null);await load(true);}catch(e){$('body').innerHTML=`<tr><td colspan="11" class="empty error">${esc(e.message||e)}</td></tr>`;$('sync').textContent='Sign in required'}}
 document.addEventListener('keydown',e=>{
   if(e.key!=='Escape')return;
   if($('batchEditOverlay')?.classList.contains('show'))closeBatchEditor();
