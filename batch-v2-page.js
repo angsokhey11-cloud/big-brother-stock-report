@@ -74,7 +74,7 @@ function ensureEditOverlay(){
         '<div class="tablewrap batch-edit-tablewrap"><table class="batch-edit-table"><thead id="adjustHead"></thead><tbody id="batchEditRows"></tbody></table></div>'+
         '<div id="batchEditStatus" class="batch-edit-status"></div>'+
       '</div>'+
-      '<div class="batch-edit-actions"><button type="button" id="batchEditCancel" class="btn ghost">Cancel</button><button type="button" id="batchEditSave" class="btn primary">Save Changes</button></div>'+
+      '<div class="batch-edit-actions"><button type="button" id="batchEditRetry" class="btn ghost" hidden>Retry Previous Correction</button><button type="button" id="batchEditCancel" class="btn ghost">Cancel</button><button type="button" id="batchEditSave" class="btn primary">Save Changes</button></div>'+
     '</div>';
   document.body.appendChild(overlay);
   $('batchEditClose').onclick=closeBatchEditor;
@@ -82,6 +82,7 @@ function ensureEditOverlay(){
   overlay.onclick=e=>{if(e.target===overlay)closeBatchEditor()};
   $('batchEditAddBtn').onclick=addBatchEditProduct;
   $('batchEditSave').onclick=saveBatchEdit;
+  $('batchEditRetry').onclick=async()=>{try{const p=pendingCorrection();if(p&&confirm('Retry the exact original correction for '+p.payload.batchId+'? A completed request will not post twice.'))await submitUnifiedCorrection(p)}catch(e){setEditStatus(e.message||String(e),true)}};
   $('batchEditSaveSelling').onclick=saveBatchSellingDateRange;
   function bindEditHost(host){
     if(!host)return;
@@ -162,9 +163,98 @@ function adjustmentInput(row,field,name,kind){
     ' data-edit-code="'+esc(row.productCode)+'" data-edit-field="'+field+'"'+
     ' value="'+(n>0?String(n):'')+'">';
 }
+const batchCorrectionPendingKey='BB_INVENTORY_V2_BATCH_CORRECTION';
+const unifiedEdit=()=>+editData?.inventoryCostVersion===2;
+const unifiedQty=q=>Number(q||0).toLocaleString('en-US',{maximumFractionDigits:4});
+const businessDay=()=>{const parts=Object.fromEntries(new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Phnom_Penh',year:'numeric',month:'2-digit',day:'2-digit'}).formatToParts(new Date()).map(p=>[p.type,p.value]));return parts.year+'-'+parts.month+'-'+parts.day};
+function correctionLots(row){
+ const plan=(row.adjustmentSide==='OUT'?editData.batchPlan:editData.warehousePlan)?.[row.productCode];
+ const today=businessDay();
+ return (plan?.lots||[]).filter(l=>row.adjustmentSide==='OUT'||l.expiryDate==='unknown'||l.expiryDate>=today);
+}
+function setEditStatus(message,error=false){$('batchEditStatus').textContent=message;$('batchEditStatus').className='batch-edit-status '+(error?'error':'ok')}
+function pendingCorrection(){return JSON.parse(localStorage.getItem(batchCorrectionPendingKey)||'null')}
+function renderUnifiedBatchEditor(){
+ const body=$('batchEditRows');
+ $('adjustHead').innerHTML='<tr><th>#</th><th>Product</th><th>Stock correction · expiry quantities</th><th>After / used</th></tr>';
+ editRows.sort((a,b)=>productRank(a.productCode)-productRank(b.productCode)||String(a.productName).localeCompare(String(b.productName)));
+ body.innerHTML=editRows.map((row,i)=>{
+  const code=esc(row.productCode),batch=Number(editData.batchPlan?.[row.productCode]?.quantity||0),warehouse=Number(editData.warehousePlan?.[row.productCode]?.quantity||0);
+  row.adjustmentSide=row.adjustmentSide||'IN';row.adjustmentParts=row.adjustmentParts||{};
+  const lots=correctionLots(row);
+  const total=Object.values(row.adjustmentParts).reduce((n,q)=>n+Number(q||0),0);
+  const expiry=lots.map(l=>'<label style="display:flex;align-items:center;justify-content:space-between;gap:8px;padding:4px 0"><span>'+esc(l.expiryDate==='unknown'?'Expiry unknown':bbShowDate(l.expiryDate))+' · '+unifiedQty(l.qty)+' available</span><input aria-label="Quantity for '+esc(l.expiryDate)+'" type="number" class="batch-edit-qty" min="0" max="'+Number(l.qty)+'" step="0.0001" inputmode="decimal" data-ucode="'+code+'" data-expiry="'+esc(l.expiryDate)+'" value="'+esc(row.adjustmentParts[l.expiryDate]||'')+'"></label>').join('');
+  return '<tr><td class="batch-edit-index">'+(i+1)+'</td><td class="batch-edit-product"><strong>'+esc(row.productName||row.productCode)+'</strong><div class="tiny">Warehouse '+unifiedQty(warehouse)+' · Batch '+unifiedQty(batch)+'</div></td><td><select class="uc-side" data-ucode="'+code+'" aria-label="Correction direction"><option value="IN"'+(row.adjustmentSide==='IN'?' selected':'')+'>IN from Warehouse</option><option value="OUT"'+(row.adjustmentSide==='OUT'?' selected':'')+'>OUT to Warehouse</option></select><details class="uc-lots"'+(total?' open':'')+'><summary>Expiry quantities · '+unifiedQty(total)+'</summary>'+(expiry||'<div class="tiny">No eligible stock in this source.</div>')+'</details></td><td><strong data-uafter="'+code+'">'+unifiedQty(batch+(row.adjustmentSide==='OUT'?-total:total))+'</strong><div class="tiny">Used '+unifiedQty(row.consumedQty)+'</div></td></tr>';
+ }).join('')||'<tr><td colspan="4" class="empty">Add a product from the warehouse.</td></tr>';
+ body.querySelectorAll('.uc-side').forEach(input=>input.onchange=()=>{
+  const row=editRows.find(x=>x.productCode===input.dataset.ucode);
+  row.adjustmentSide=input.value;row.adjustmentParts={};renderUnifiedBatchEditor();
+ });
+ body.querySelectorAll('[data-expiry]').forEach(input=>input.oninput=()=>{
+  const row=editRows.find(x=>x.productCode===input.dataset.ucode);
+  if(!input.value)delete row.adjustmentParts[input.dataset.expiry];else row.adjustmentParts[input.dataset.expiry]=input.value;
+  const total=Object.values(row.adjustmentParts).reduce((n,q)=>n+Number(q||0),0);
+  const tr=input.closest('tr');tr.querySelector('summary').textContent='Expiry quantities · '+unifiedQty(total);
+  tr.querySelector('[data-uafter]').textContent=unifiedQty(Number(editData.batchPlan?.[row.productCode]?.quantity||0)+(row.adjustmentSide==='OUT'?-total:total));
+ });
+ const existing=new Set(editRows.map(x=>x.productCode));
+ $('batchEditAddProduct').innerHTML='<option value="">Add New Product…</option>'+sortProducts(editData.products).filter(p=>!existing.has(p.productCode)&&Number(editData.warehousePlan?.[p.productCode]?.quantity||0)>0).map(p=>'<option value="'+esc(p.productCode)+'">'+esc(p.productName)+'</option>').join('');
+}
+function buildUnifiedAdjustments(){
+ const result=[];
+ for(const row of editRows){
+  const lots=new Map(correctionLots(row).map(l=>[l.expiryDate,Number(l.qty)]));
+  const expiryParts=[];let scaled=0;
+  for(const [date,raw] of Object.entries(row.adjustmentParts||{})){
+   const q=Number(raw),n=Math.round(q*1e4);
+   if(!Number.isFinite(q)||q<0||!Number.isSafeInteger(n)||Math.abs(q*1e4-n)>1e-5||!lots.has(date)||q>lots.get(date))throw Error(row.productName+': invalid quantity or expiry balance.');
+   if(n>0){expiryParts.push({expiryDate:date,qty:n/1e4});scaled+=n}
+  }
+  if(scaled)result.push({productCode:row.productCode,deltaQty:(row.adjustmentSide==='OUT'?-scaled:scaled)/1e4,expiryParts});
+ }
+ return result;
+}
+async function submitUnifiedCorrection(record){
+ const btn=$('batchEditSave');btn.disabled=true;
+ try{
+  const result=await rpc('bb_stock_edit_batch_items',{p_payload:record.payload});
+  if(result?.success!==true)throw Error('Batch correction not confirmed. Retry previous correction.');
+  localStorage.removeItem(batchCorrectionPendingKey);
+  setEditStatus('Batch correction saved · '+(result.movementId||result.editId||'confirmed'));
+  const id=record.payload.batchId;closeBatchEditor();await load(true);await openDetail(id);
+ }catch(e){setEditStatus((e.message||String(e))+' · Retry Previous Correction uses the exact original request.',true)}
+ finally{btn.disabled=false;updateCorrectionRetry()}
+}
+function updateCorrectionRetry(){
+ const b=$('batchEditRetry');if(!b)return;try{b.hidden=!unifiedEdit()||!pendingCorrection()}catch(e){b.hidden=true}
+}
+async function saveUnifiedBatchEdit(reason){
+ try{
+  const adjustments=buildUnifiedAdjustments(),id=editData.batch.batchId;
+  const date=String($('batchEditDate').value||'').slice(0,10),oldDate=String(editData.batch.batchDate||'').slice(0,10);
+  const dateChanged=date!==oldDate;
+  const sellingChanged=['From','To'].some(side=>String($('batchEditSelling'+side).value||'').slice(0,10)!==String(editData.batch['sellingDate'+side]||'').slice(0,10));
+  if(pendingCorrection())throw Error('A previous correction is unresolved. Use Retry Previous Correction first.');
+  if([!!adjustments.length,dateChanged,sellingChanged].filter(Boolean).length>1)throw Error('Save one audited operation at a time: stock, Batch Date, or selling range.');
+  if(sellingChanged){await saveBatchSellingDateRange();return}
+  if(dateChanged){
+   if($('batchEditDate').disabled)throw Error('Batch Date is locked.');
+   if(!confirm('Save Batch Date correction to '+id+'? Stock transaction dates stay unchanged.'))return;
+   const result=await rpc('bb_stock_edit_batch_date',{p_payload:{batchId:id,batchDate:date,reason,requestId:'BB-DATE-'+Date.now()+'-'+Math.random().toString(36).slice(2)}});
+   if(result?.success!==true)throw Error('Batch Date update not confirmed.');
+   closeBatchEditor();await load(true);await openDetail(id);return;
+  }
+  if(!adjustments.length)throw Error('Select expiry quantities for at least one stock correction.');
+  if(!confirm('Save the selected stock corrections? Only the shown expiry quantities move; total inventory value is unchanged.'))return;
+  const record={payload:{inventoryCostVersion:2,batchId:id,requestId:'BB-UNICORR-'+Date.now()+'-'+Math.random().toString(36).slice(2),reason,adjustments}};
+  localStorage.setItem(batchCorrectionPendingKey,JSON.stringify(record));
+  await submitUnifiedCorrection(record);
+ }catch(e){setEditStatus(e.message||String(e),true)}
+}
 function renderBatchEditor(){
   const body=$('batchEditRows');
   if(!body||!editData)return;
+  if(unifiedEdit())return renderUnifiedBatchEditor();
   editRows.sort((a,b)=>{
     const ar=productRank(a.productCode),br=productRank(b.productCode);
     return ar-br||String(a.productName||a.productCode).localeCompare(String(b.productName||b.productCode));
@@ -317,6 +407,8 @@ async function openBatchEditor(id){
       ? 'Safe to correct routing now — this Batch has no Invoice / used stock yet.'
       : ((headerData.blockReason||'Batch Salesman / Driver / Location are locked because this Batch already has activity.')+' Product quantities below can still be corrected.');
     $('batchEditLocationHelp').className='batch-edit-location-help batch-edit-header-help '+(canHeader?'ok':'locked');
+    if(unifiedEdit()){[locationSelect,salesmanSelect,driverSelect,driver2Select].forEach(el=>el.disabled=true);$('batchEditLocationHelp').textContent='Original routing history is protected. Batch Date and selling range remain available under existing permissions. Stock corrections use expiry quantities below.';}
+    updateCorrectionRetry();
     $('batchEditReason').value='';
     $('batchEditStatus').textContent='';
     $('batchEditSave').disabled=false;
@@ -393,6 +485,7 @@ async function saveBatchEdit(){
     if($('batchEditReason'))$('batchEditReason').focus();
     return;
   }
+  if(unifiedEdit())return saveUnifiedBatchEdit(reason);
   const invalidInput=editRows.find(row=>['inZero','inPurchased','outZero','outPurchased'].some(key=>!Number.isFinite(row[key])||row[key]<0||Math.abs(row[key]*10000-Math.round(row[key]*10000))>0.000001));
   if(invalidInput){
     $('batchEditStatus').textContent=invalidInput.productName+': enter valid non-negative quantities (up to 4 decimals).';
@@ -580,17 +673,18 @@ async function openDetail(id){
     $('detailTitle').textContent=b.batchId||id;
     $('detailSub').textContent=[bbShowDate(b.batchDate),b.salesmanName,b.locationName].filter(Boolean).join(' · ');
     const canEdit=MODE!=='closed'&&b.canClose===true&&String(b.status||'').toUpperCase()!=='CLOSED';
+    const unified=+b.inventoryCostVersion===2;
     const canFinalize=b.closeEligible&&b.canClose&&MODE!=='closed';
     $('detailBody').innerHTML=
       '<div class="detail-kpis"><div><span>Sent</span><strong>'+qty(b.issuedQty)+'</strong></div><div><span>Sold</span><strong>'+qty(b.soldQty)+'</strong></div><div><span>Back</span><strong>'+qty(b.backSaleQty)+'</strong></div><div><span>Damage</span><strong>'+qty(b.damagedQty)+'</strong></div><div><span>Remaining</span><strong>'+qty(b.remainingQty)+'</strong></div><div><span>Status</span><strong>'+badge(b.status)+'</strong></div></div>'+
       '<div class="section"><h3>Batch Items</h3><div class="tablewrap"><table class="viewer-items"><thead><tr><th>#</th><th>Product</th><th class="num">Sent</th><th class="num">Sold</th><th class="num">Back</th><th class="num">Damage</th><th class="num">Other</th><th class="num">Remaining</th><th>Status</th></tr></thead><tbody>'+
-      sortProducts(b.lines).map((x,n)=>'<tr><td>'+(n+1)+'</td><td><strong>'+esc(x.productName)+'</strong><div class="tiny">'+esc(x.productCode)+' · '+esc(x.unit)+'</div></td><td class="num">'+qty(x.issuedQty)+'</td><td class="num">'+qty(x.soldQty)+'</td><td class="num">'+qty(x.backSaleQty)+'</td><td class="num">'+qty(x.damagedQty)+'</td><td class="num">'+qty(x.otherOutQty)+'</td><td class="num remain">'+qty(x.remainingQty)+'</td><td>'+badge(x.itemStatus)+'</td></tr>').join('')+
+      sortProducts(b.lines).map((x,n)=>'<tr><td>'+(n+1)+'</td><td><strong>'+esc(x.productName)+'</strong><div class="tiny">'+esc(x.productCode)+' · '+esc(x.unit)+'</div>'+(unified?'<div class="tiny">'+(x.expiryLots||[]).map(l=>esc(l.expiryDate==='unknown'?'Expiry unknown':bbShowDate(l.expiryDate))+': '+qty(l.qty)).join(' · ')+'</div>':'')+'</td><td class="num">'+qty(x.issuedQty)+'</td><td class="num">'+qty(x.soldQty)+'</td><td class="num">'+qty(x.backSaleQty)+'</td><td class="num">'+qty(x.damagedQty)+'</td><td class="num">'+qty(x.otherOutQty)+'</td><td class="num remain">'+qty(x.remainingQty)+'</td><td>'+badge(x.itemStatus)+'</td></tr>').join('')+
       '</tbody></table></div></div>'+
       '<div class="section"><h3>Related Invoices</h3><div class="tablewrap"><table class="viewer-invoices"><thead><tr><th>#</th><th>Invoice</th><th>Date</th><th>Customer</th><th class="basket">Purchased Products</th><th class="num">Grand Total</th></tr></thead><tbody>'+
       ((b.invoices||[]).map((i,n)=>'<tr><td>'+(n+1)+'</td><td><strong>'+esc(i.invoiceNo)+'</strong></td><td>'+esc(bbShowDate(i.invoiceDate))+'</td><td>'+esc(i.customer||'—')+'</td><td class="basket">'+basket(i.products,b.lines)+'</td><td class="num">'+esc(i.currency||'USD')+' '+Number(i.grandTotal||0).toLocaleString(undefined,{minimumFractionDigits:2,maximumFractionDigits:2})+'</td></tr>').join('')||'<tr><td colspan="6" class="empty">No invoices yet.</td></tr>')+
       '</tbody></table></div></div>'+
       (b.status==='Closed'?'<div class="closed-note">Closed '+esc(bbShowDate(b.closedAt))+' · '+esc(b.closedByName||'')+'</div>':'')+
-      (canEdit||canFinalize?'<div class="finalize batch-detail-actions">'+(canEdit?'<button id="editBatchBtn" class="btn ghost">✏ Edit Batch</button>':'')+(canFinalize?'<button id="finalizeBtn" class="btn primary">✅ Finalize & Move to Closed Batch</button>':'')+'</div>':'');
+      (canEdit||canFinalize?'<div class="finalize batch-detail-actions">'+(canEdit?'<button id="editBatchBtn" class="btn ghost">'+(unified?'Correct Batch':'✏ Edit Batch')+'</button>':'')+(canFinalize?'<button id="finalizeBtn" class="btn primary">✅ Finalize & Move to Closed Batch</button>':'')+'</div>':'');
     $('overlay').classList.add('show');
     if($('editBatchBtn'))$('editBatchBtn').onclick=()=>openBatchEditor(id);
     if($('finalizeBtn'))$('finalizeBtn').onclick=()=>closeBatch(id);
