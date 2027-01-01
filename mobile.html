@@ -101,6 +101,12 @@ const MOBILE_PATCH=String.raw`
 (function(){
 'use strict';
 document.body.classList.add('bb-live-stock-mobile');
+// This mobile document has its own startup state. Never inherit the legacy All filter.
+if(typeof activeFilter!=='undefined'){
+  activeFilter='warehouse';
+  document.querySelectorAll('.chip').forEach(chip=>chip.classList.toggle('active',chip.dataset.filter==='warehouse'));
+  if(typeof render==='function')render();
+}
 const refresh=document.getElementById('refreshBtn');
 if(refresh){refresh.title='Refresh Live Stock';refresh.setAttribute('aria-label','Refresh Live Stock')}
 const input=document.getElementById('searchInput');
@@ -148,7 +154,7 @@ try{
 `;
 
 try{
- const response=await fetch('index.html?v=inventory-v2-read-candidate',{cache:'no-store'});
+ const response=await fetch('index.html?v=20270101-warehouse-view2',{cache:'no-store'});
  if(!response.ok)throw new Error('Could not load Live Stock source.');
  let html=await response.text();
  const head=html.toLowerCase().indexOf('</head>');

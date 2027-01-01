@@ -1,13 +1,19 @@
 name: Live Stock warehouse view regression
 on:
   push:
-    branches: [live-stock-warehouse-view, main]
-    paths: ['index.html', 'tests/live-stock-warehouse-filter.py', '.github/workflows/live-stock-warehouse-filter.yml']
+    branches: [live-stock-warehouse-view, live-stock-warehouse-details, main]
+    paths: ['index.html', 'mobile.html', 'tests/live-stock-warehouse-filter.py', 'tests/live-stock-actual-mobile.cjs', '.github/workflows/live-stock-warehouse-filter.yml']
 permissions:
   contents: read
 jobs:
   browser:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm install --no-save --no-package-lock playwright@1.56.1
+      - run: npx playwright install --with-deps chromium
       - run: python3 tests/live-stock-warehouse-filter.py
+      - run: node tests/live-stock-actual-mobile.cjs

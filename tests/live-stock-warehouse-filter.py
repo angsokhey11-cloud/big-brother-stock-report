@@ -32,6 +32,7 @@ check(row.querySelector('[data-label="Warehouse"]').textContent==='30','warehous
 check(row.querySelector('[data-label="Inventory value"]').textContent==='$1909.20','company total value preserved');
 const grid=getComputedStyle(row.querySelector('summary')).gridTemplateColumns.split(' ').length;
 check(grid===(innerWidth<=700?2:5),'responsive warehouse column count: '+grid);
+check(row.querySelectorAll('tbody tr').length===1&&row.querySelector('tbody').textContent.includes('Warehouse')&&!row.querySelector('tbody').textContent.includes('Open batch'),'Warehouse expiry rows exclude batch');
 row.open=true;render();check(document.querySelector('[data-code="MIX"]').open,'auto-refresh keeps expanded row');
 click('all');check(codes()==='B,EMPTY,MIX,WH'&&batchColumn(),'All restores batch column');
 click('batch');check(codes()==='B,MIX'&&batchColumn(),'With Batch unchanged');
