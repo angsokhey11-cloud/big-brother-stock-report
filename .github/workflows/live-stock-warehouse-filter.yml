@@ -1,0 +1,13 @@
+name: Live Stock warehouse view regression
+on:
+  push:
+    branches: [live-stock-warehouse-view, main]
+    paths: ['index.html', 'tests/live-stock-warehouse-filter.py', '.github/workflows/live-stock-warehouse-filter.yml']
+permissions:
+  contents: read
+jobs:
+  browser:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 tests/live-stock-warehouse-filter.py

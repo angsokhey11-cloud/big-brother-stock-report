@@ -1028,6 +1028,8 @@ body.embed .page{
 .bb-inventory-v2 .stock-head,.bb-inventory-v2 .legend,.bb-inventory-v2 .chip[data-filter="zeroCost"]{display:none!important}
 .bb-inventory-v2 .chip[data-filter="batch"]{display:inline-flex!important}
 .v2-stock-columns,.v2-stock-item summary{display:grid;grid-template-columns:minmax(160px,2fr) repeat(5,minmax(75px,1fr));gap:9px;padding:12px;align-items:center}
+.v2-warehouse-view .v2-stock-columns,.v2-warehouse-view .v2-stock-item summary{grid-template-columns:minmax(160px,2fr) repeat(4,minmax(75px,1fr))}
+@media(max-width:700px){.v2-warehouse-view .v2-stock-item summary{grid-template-columns:repeat(2,minmax(0,1fr))}.v2-warehouse-view .v2-stock-item summary span:last-child{grid-column:span 1}}
 .v2-stock-columns{background:#edf4fa;font-size:12px;font-weight:600;color:#405a73;text-align:right}.v2-stock-columns span:first-child{text-align:left}
 .v2-stock-item{background:#fff;border-bottom:1px solid #dce6ef;color:#193d58}
 .v2-stock-item summary{list-style:none;cursor:pointer;font-size:13px;text-align:right}.v2-stock-item summary::-webkit-details-marker{display:none}
@@ -1077,7 +1079,7 @@ body.embed .page{
       </div>
 
       <div class="subtitle">
-        Purchased Stock + Zero-Cost Stock · Real-time Supabase inventory
+        Live inventory · Real-time Supabase stock
       </div>
 
     </div>
@@ -1269,7 +1271,7 @@ body.embed .page{
 
 
         <button
-          class="chip active"
+          class="chip"
           data-filter="all"
           type="button"
         >
@@ -1296,7 +1298,7 @@ body.embed .page{
 
 
         <button
-          class="chip"
+          class="chip active"
           data-filter="warehouse"
           type="button"
         >
@@ -1503,7 +1505,7 @@ let session = null;
 
 let report = null;
 
-let activeFilter = 'all';
+let activeFilter = 'warehouse';
 
 let expandedGroups =
   new Set();
@@ -2567,16 +2569,6 @@ function matchesFilter(
       >
       0.000001
 
-      &&
-
-      (
-        bPurchased
-        +
-        bZero
-      )
-      <=
-      0.000001
-
     );
 
   }
@@ -3122,15 +3114,18 @@ function v2Render(){
  const expanded=new Set([...$('rows').querySelectorAll('details[open]')].map(d=>d.dataset.code));
  const q=$('searchInput').value.trim().toLowerCase();
  const match=p=>[p.productCode,p.productName].some(v=>String(v||'').toLowerCase().includes(q));
- const filtered=(report.products||[]).filter(p=>match(p)&&(activeFilter==='batch'?+p.batchQty>0:activeFilter==='warehouse'?+p.warehouseQty>0&&+p.batchQty===0:activeFilter==='empty'?+p.goodQty===0&&+p.damagedQty===0:true));
+ const filtered=(report.products||[]).filter(p=>match(p)&&(activeFilter==='batch'?+p.batchQty>0:activeFilter==='warehouse'?+p.warehouseQty>0:activeFilter==='empty'?+p.goodQty===0&&+p.damagedQty===0:true));
  filtered.sort((a,b)=>(window.BBProductOrder?.map.get(a.productCode)??9999)-(window.BBProductOrder?.map.get(b.productCode)??9999)||String(a.productName).localeCompare(String(b.productName)));
+ const warehouseView=activeFilter==='warehouse';
+ $('rows').classList.toggle('v2-warehouse-view',warehouseView);
  const scope={W:'Warehouse',B:'Open batch',D:'Damaged',HELD:'Held for supplier settlement'};
  const date=v=>v==='unknown'?'Expiry unknown':String(v).replace(/^(\d{4})-(\d{2})-(\d{2})$/,(_,y,m,d)=>d+'-'+['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'][+m-1]+'-'+y);
- $('rows').innerHTML=filtered.length?'<div class="v2-stock-columns"><span>Product</span><span>Warehouse</span><span>Batch</span><span>Damaged</span><span>Avg cost / unit</span><span>Total inventory value</span></div>'+filtered.map(p=>'<details class="v2-stock-item" data-code="'+esc(p.productCode)+'"'+(expanded.has(String(p.productCode))?' open':'')+'><summary><span><strong>'+esc(p.productName||p.productCode)+'</strong><small>'+esc(p.productCode)+' · '+esc(p.unit)+'</small></span><span data-label="Warehouse">'+v2Qty(p.warehouseQty)+'</span><span data-label="Batch">'+v2Qty(p.batchQty)+'</span><span data-label="Damaged">'+v2Qty(p.damagedQty)+'</span><span data-label="Avg / unit">'+(p.averageCost==null?'—':'$'+v2Qty(p.averageCost))+'</span><span data-label="Inventory value">'+money(Number(p.goodValue||0)+Number(p.damageValue||0))+'</span></summary><div class="v2-lot-wrap"><strong>Expiry details</strong><table><thead><tr><th>Stock location type</th><th>Expiry</th><th>Qty</th></tr></thead><tbody>'+((p.expiryLots||[]).map(l=>'<tr><td>'+esc(scope[l.scope]||l.scope)+'</td><td>'+esc(date(l.expiryDate))+'</td><td>'+v2Qty(l.qty)+'</td></tr>').join('')||'<tr><td colspan="3">No stock on hand.</td></tr>')+'</tbody></table></div></details>').join(''):'<div class="empty">No stock records match this filter.</div>';
+ $('rows').innerHTML=filtered.length?'<div class="v2-stock-columns"><span>Product</span><span>Warehouse</span>'+(warehouseView?'':'<span>Batch</span>')+'<span>Damaged</span><span>Avg cost / unit</span><span>Total inventory value</span></div>'+filtered.map(p=>'<details class="v2-stock-item" data-code="'+esc(p.productCode)+'"'+(expanded.has(String(p.productCode))?' open':'')+'><summary><span><strong>'+esc(p.productName||p.productCode)+'</strong><small>'+esc(p.productCode)+' · '+esc(p.unit)+'</small></span><span data-label="Warehouse">'+v2Qty(p.warehouseQty)+'</span>'+(warehouseView?'':'<span data-label="Batch">'+v2Qty(p.batchQty)+'</span>')+'<span data-label="Damaged">'+v2Qty(p.damagedQty)+'</span><span data-label="Avg / unit">'+(p.averageCost==null?'—':'$'+v2Qty(p.averageCost))+'</span><span data-label="Inventory value">'+money(Number(p.goodValue||0)+Number(p.damageValue||0))+'</span></summary><div class="v2-lot-wrap"><strong>Expiry details</strong><table><thead><tr><th>Stock location type</th><th>Expiry</th><th>Qty</th></tr></thead><tbody>'+((p.expiryLots||[]).map(l=>'<tr><td>'+esc(scope[l.scope]||l.scope)+'</td><td>'+esc(date(l.expiryDate))+'</td><td>'+v2Qty(l.qty)+'</td></tr>').join('')||'<tr><td colspan="3">No stock on hand.</td></tr>')+'</tbody></table></div></details>').join(''):'<div class="empty">No stock records match this filter.</div>';
 }
 function restoreLegacyLive(){
  if(legacyLiveSummary===null)return;
  document.body.classList.remove('bb-inventory-v2');
+ $('rows').classList.remove('v2-warehouse-view');
  document.querySelector('.summary-grid').innerHTML=legacyLiveSummary;
  document.querySelector('.legend').innerHTML=legacyLiveLegend;
  document.querySelector('.legend').hidden=false;
